@@ -1,39 +1,22 @@
 import { StyleSheet, Text, View, ScrollView, TextInput, TouchableOpacity } from 'react-native';
 import { useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Circle } from 'react-native-svg';
-import { useTema } from '../contexto-tema';
+import { useTema } from '@/lib/contexto-tema';
+import { Diaria, Seccion, guardarDiarias, sincronizarDiarias } from '@/lib/diarias';
+import { useRecarga } from '@/lib/usar-recarga';
 
 export default function DiariasScreen() {
   const { paleta } = useTema();
-  const [diarias, setDiarias] = useState<{id: number, texto: string, hecha: boolean, seccion: 'mañana' | 'tarde' | 'noche'}[]>([]);
+  const [diarias, setDiarias] = useState<Diaria[]>([]);
   const [nuevaDiaria, setNuevaDiaria] = useState('');
-  const [seccionActiva, setSeccionActiva] = useState<'mañana' | 'tarde' | 'noche'>('mañana');
-  const [cargado, setCargado] = useState(false);
+  const [seccionActiva, setSeccionActiva] = useState<Seccion>('mañana');
 
-  const cargarDiarias = async () => {
-    const guardadas = await AsyncStorage.getItem('diarias');
-    const fechaGuardada = await AsyncStorage.getItem('fecha_diarias');
-    const hoy = new Date().toDateString();
-    let lista = guardadas ? JSON.parse(guardadas) : [];
-    if (fechaGuardada !== hoy) {
-      lista = lista.map((t: any) => ({ ...t, hecha: false }));
-      await AsyncStorage.setItem('diarias', JSON.stringify(lista));
-      await AsyncStorage.setItem('fecha_diarias', hoy);
-    }
-    setDiarias(lista);
-    setCargado(true);
-  };
-
-  const guardarDiarias = async (nuevas: typeof diarias) => {
-    await AsyncStorage.setItem('diarias', JSON.stringify(nuevas));
-  };
-
-  if (!cargado) cargarDiarias();
+  // Al entrar a la pestaña o volver a la app se cierra el día anterior si corresponde.
+  useRecarga(() => { sincronizarDiarias().then(setDiarias); });
 
   const agregarDiaria = () => {
     if (nuevaDiaria.trim() === '') return;
-    const nuevas = [...diarias, { id: Date.now(), texto: nuevaDiaria, hecha: false, seccion: seccionActiva }];
+    const nuevas = [...diarias, { id: Date.now(), texto: nuevaDiaria.trim(), hecha: false, seccion: seccionActiva }];
     setDiarias(nuevas);
     guardarDiarias(nuevas);
     setNuevaDiaria('');
@@ -130,8 +113,9 @@ export default function DiariasScreen() {
         </View>
         <View style={styles.inputRow}>
           <TextInput
-            style={[styles.input, { backgroundColor: paleta.fondo, borderColor: paleta.borde }]}
+            style={[styles.input, { backgroundColor: paleta.fondo, borderColor: paleta.borde, color: paleta.texto }]}
             placeholder={`Agregar a la ${seccionActiva}...`}
+            placeholderTextColor={paleta.textoMuted}
             value={nuevaDiaria}
             onChangeText={setNuevaDiaria}
             onSubmitEditing={agregarDiaria}

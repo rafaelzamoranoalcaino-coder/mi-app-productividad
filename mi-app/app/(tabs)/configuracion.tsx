@@ -1,5 +1,5 @@
- import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from 'react-native';
-import { useTema } from '../contexto-tema';
+import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from 'react-native';
+import { useTema } from '@/lib/contexto-tema';
 import { Paletas, PaletaNombre } from '@/constants/theme';
 
 const paletasInfo = [

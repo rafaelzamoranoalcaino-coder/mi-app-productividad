@@ -5,20 +5,23 @@ import { SymbolWeight, SymbolViewProps } from 'expo-symbols';
 import { ComponentProps } from 'react';
 import { OpaqueColorValue, type StyleProp, type TextStyle } from 'react-native';
 
-type IconMapping = Record<SymbolViewProps['name'], ComponentProps<typeof MaterialIcons>['name']>;
+type IconMapping = Partial<Record<SymbolViewProps['name'], ComponentProps<typeof MaterialIcons>['name']>>;
 type IconSymbolName = keyof typeof MAPPING;
 
 /**
- * Add your SF Symbols to Material Icons mappings here.
- * - see Material Icons in the [Icons Directory](https://icons.expo.fyi).
- * - see SF Symbols in the [SF Symbols](https://developer.apple.com/sf-symbols/) app.
+ * Equivalencias SF Symbols (iOS) -> Material Icons (Android y web).
+ * Todo ícono que se use en la app tiene que estar aquí; si no, en Android sale vacío.
+ * - Material Icons: https://icons.expo.fyi
+ * - SF Symbols: app SF Symbols de Apple.
  */
 const MAPPING = {
-  'house.fill': 'home',
-  'paperplane.fill': 'send',
-  'chevron.left.forwardslash.chevron.right': 'code',
+  calendar: 'calendar-today',
+  'checkmark.circle.fill': 'check-circle',
+  'list.bullet': 'format-list-bulleted',
+  'bell.fill': 'notifications',
+  'gearshape.fill': 'settings',
   'chevron.right': 'chevron-right',
-} as IconMapping;
+} satisfies IconMapping;
 
 /**
  * An icon component that uses native SF Symbols on iOS, and Material Icons on Android and web.

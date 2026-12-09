@@ -1,4 +1,4 @@
- import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Paletas, PaletaNombre } from '@/constants/theme';
 

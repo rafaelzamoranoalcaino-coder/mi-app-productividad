@@ -1,13 +1,17 @@
-import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from 'react-native';import { Calendar } from 'react-native-calendars';
-import AsyncStorage from '@react-native-async-storage/async-storage';import { useState, useEffect } from 'react';
-import { useTema } from '../contexto-tema';
-import { useFocusEffect } from 'expo-router';
-import { useCallback } from 'react';
+import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from 'react-native';
+import { Calendar } from 'react-native-calendars';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useState } from 'react';
+import { useTema } from '@/lib/contexto-tema';
+import { Diaria, HistorialDiarias, leerHistorial, sincronizarDiarias } from '@/lib/diarias';
+import { DIAS, MESES, claveDeTarea, hoyClave } from '@/lib/fechas';
+import { useRecarga } from '@/lib/usar-recarga';
 
-function DiaPersonalizado({ date, state, marking, onPress, acento, header }: any) {
-  const hoy = new Date();
-  const hoyStr = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
-  const esHoy = date.dateString === hoyStr;
+const COLOR_PENDIENTE = '#D85A30';
+const COLOR_RECORDATORIO = '#378ADD';
+
+function DiaPersonalizado({ date, state, marking, onPress, acento, header, texto, deshabilitado }: any) {
+  const esHoy = date.dateString === hoyClave();
   const esSeleccionado = marking?.selected;
 
   return (
@@ -20,14 +24,17 @@ function DiaPersonalizado({ date, state, marking, onPress, acento, header }: any
       ]}>
         <Text style={[
           styles2.diaTxt,
-          state === 'disabled' && styles2.diaDeshabilitado,
+          { color: texto },
+          state === 'disabled' && { color: deshabilitado },
           esHoy && styles2.diaTxtHoy,
           esSeleccionado && styles2.diaTxtSeleccionado,
         ]}>{date.day}</Text>
       </View>
-      {marking?.marked && (
-        <View style={[styles2.punto, { backgroundColor: marking.dotColor || '#378ADD' }]} />
-      )}
+      <View style={styles2.puntos}>
+        {(marking?.puntos ?? []).map((color: string) => (
+          <View key={color} style={[styles2.punto, { backgroundColor: color }]} />
+        ))}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -37,91 +44,86 @@ const styles2 = StyleSheet.create({
   dia: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   diaHoy: { width: 38, height: 38, borderRadius: 10, backgroundColor: '#3B6D11' },
   diaSeleccionado: { backgroundColor: '#1A1917', borderRadius: 16 },
-  diaTxt: { fontSize: 14, color: '#1A1917' },
+  diaTxt: { fontSize: 14 },
   diaTxtHoy: { color: '#FFFFFF', fontWeight: 'bold', fontSize: 15 },
   diaTxtSeleccionado: { color: '#FFFFFF' },
-  diaDeshabilitado: { color: '#CCC9C0' },
-  punto: { width: 5, height: 5, borderRadius: 3, marginTop: 2 },
+  puntos: { flexDirection: 'row', gap: 2, height: 7, marginTop: 2 },
+  punto: { width: 5, height: 5, borderRadius: 3 },
   diaHoySeleccionado: { backgroundColor: '#1A1917', borderWidth: 3, borderColor: '#3B6D11' },
 });
 
+type Tarea = { id: number; texto: string; hecha: boolean; fecha?: string };
+type Recordatorio = { id: number; texto: string; fecha: string; hora: string };
+
 export default function CalendarioScreen() {
-  const { paleta } = useTema();
-  const [tareas, setTareas] = useState<{id: number, texto: string, hecha: boolean, fecha?: string}[]>([]);
-  const [recordatorios, setRecordatorios] = useState<{id: number, texto: string, fecha: string, hora: string}[]>([]);
-  const [diarias, setDiarias] = useState<{id: number, texto: string, hecha: boolean}[]>([]);
-  const [historialDiarias, setHistorialDiarias] = useState<{[fecha: string]: {hechas: number, total: number}}>({});
-  const [diaSeleccionado, setDiaSeleccionado] = useState('');
-  
-  
-  useFocusEffect(
-    useCallback(() => {
-      const cargar = async () => {
-        const guardadas = await AsyncStorage.getItem('tareas');
-        if (guardadas) setTareas(JSON.parse(guardadas));
-        const guardadosRec = await AsyncStorage.getItem('recordatorios');
-        if (guardadosRec) setRecordatorios(JSON.parse(guardadosRec));
-        const guardadasDiarias = await AsyncStorage.getItem('diarias');
-        if (guardadasDiarias) setDiarias(JSON.parse(guardadasDiarias));
-        const historial = await AsyncStorage.getItem('historial_diarias');
-        if (historial) setHistorialDiarias(JSON.parse(historial));
-      };
-      cargar();
-    }, [])
-  );
+  const { paleta, paletaNombre } = useTema();
+  const [tareas, setTareas] = useState<Tarea[]>([]);
+  const [recordatorios, setRecordatorios] = useState<Recordatorio[]>([]);
+  const [diarias, setDiarias] = useState<Diaria[]>([]);
+  const [historialDiarias, setHistorialDiarias] = useState<HistorialDiarias>({});
+  const [diaSeleccionado, setDiaSeleccionado] = useState(hoyClave());
 
-  const markedDates: any = {};
+  useRecarga(() => {
+    const cargar = async () => {
+      // Primero se cierra el día anterior de las diarias, si corresponde, y después se lee el historial.
+      setDiarias(await sincronizarDiarias());
+      setHistorialDiarias(await leerHistorial());
+      const guardadas = await AsyncStorage.getItem('tareas');
+      setTareas(guardadas ? JSON.parse(guardadas) : []);
+      const guardadosRec = await AsyncStorage.getItem('recordatorios');
+      setRecordatorios(guardadosRec ? JSON.parse(guardadosRec) : []);
+    };
+    cargar();
+  });
+
+  // Cada día puede tener un punto por tipo: tarea pendiente, tarea hecha y recordatorio.
+  const markedDates: { [fecha: string]: { puntos: string[]; selected?: boolean } } = {};
+  const marcar = (fecha: string, color: string) => {
+    const m = (markedDates[fecha] ??= { puntos: [] });
+    if (!m.puntos.includes(color)) m.puntos.push(color);
+  };
   tareas.forEach(t => {
-    if (t.fecha) {
-      try {
-        const d = new Date(t.fecha);
-        const fecha = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-        markedDates[fecha] = { marked: true, dotColor: t.hecha ? '#3B6D11' : '#D85A30' };
-      } catch(e) {}
-    }
+    const fecha = claveDeTarea(t.fecha);
+    if (fecha) marcar(fecha, t.hecha ? paleta.acento : COLOR_PENDIENTE);
   });
+  recordatorios.forEach(r => r.fecha && marcar(r.fecha, COLOR_RECORDATORIO));
+  markedDates[diaSeleccionado] = { ...(markedDates[diaSeleccionado] ?? { puntos: [] }), selected: true };
 
-  recordatorios.forEach(r => {
-    if (r.fecha) {
-      markedDates[r.fecha] = { ...markedDates[r.fecha], marked: true, dotColor: '#378ADD' };
-    }
-  });
-
-  if (diaSeleccionado) {
-    markedDates[diaSeleccionado] = { ...markedDates[diaSeleccionado], selected: true, selectedColor: '#1A1917' };
-  }
-
-  const tareasDia = tareas.filter(t => {
-    if (!t.fecha) return false;
-    const d = new Date(t.fecha);
-    const fecha = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-    return fecha === diaSeleccionado;
-  });
-
-  const recordatoriosDia = recordatorios.filter(r => r.fecha === diaSeleccionado);
+  const tareasDia = tareas.filter(t => claveDeTarea(t.fecha) === diaSeleccionado);
+  const recordatoriosDia = recordatorios
+    .filter(r => r.fecha === diaSeleccionado)
+    .sort((a, b) => a.hora.localeCompare(b.hora));
 
   const hoy = new Date();
-  const hoyStr = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
+  const hoyStr = hoyClave();
   const totalDiarias = diarias.length;
   const hechasDiarias = diarias.filter(t => t.hecha).length;
   const porcentajeDiarias = totalDiarias === 0 ? 0 : Math.round(hechasDiarias / totalDiarias * 100);
   const recordatoriosHoy = recordatorios.filter(r => r.fecha === hoyStr).length;
-  const dias = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
-  const meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: paleta.fondo }}>
       <View style={[styles.header, { backgroundColor: paleta.header }]}>
-        <Text style={styles.headerFecha}>{dias[hoy.getDay()]}, {hoy.getDate()} de {meses[hoy.getMonth()]}</Text>
+        <Text style={styles.headerFecha}>{DIAS[hoy.getDay()]}, {hoy.getDate()} de {MESES[hoy.getMonth()]}</Text>
         <Text style={styles.headerTitulo}>Calendario</Text>
       </View>
 
-      <View style={[styles.calWrap, { borderColor: paleta.borde }]}>
+      <View style={[styles.calWrap, { borderColor: paleta.borde, backgroundColor: paleta.superficie }]}>
         <Calendar
+          // El calendario guarda su tema en caché: la key lo vuelve a crear al cambiar la paleta.
+          key={paletaNombre}
+          firstDay={1}
           markedDates={markedDates}
           onDayPress={(day: any) => setDiaSeleccionado(day.dateString)}
           dayComponent={(props: any) => (
-            <DiaPersonalizado {...props} onPress={(date: any) => setDiaSeleccionado(date.dateString)} acento={paleta.acento} header={paleta.header} />
+            <DiaPersonalizado
+              {...props}
+              onPress={(date: any) => setDiaSeleccionado(date.dateString)}
+              acento={paleta.acento}
+              header={paleta.header}
+              texto={paleta.texto}
+              deshabilitado={paleta.borde}
+            />
           )}
           theme={{
             backgroundColor: paleta.superficie,
@@ -210,7 +212,6 @@ export default function CalendarioScreen() {
   );
 }
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F3EE' },
   header: { padding: 24, paddingTop: 60, backgroundColor: '#1A1917' },
   headerFecha: { fontSize: 12, color: '#A8A59E', marginBottom: 4, textTransform: 'capitalize' },
   headerTitulo: { fontSize: 28, fontWeight: 'bold', color: '#FFFFFF' },
@@ -221,7 +222,6 @@ const styles = StyleSheet.create({
   tarjetaTexto: { fontSize: 14, color: '#A8A59E' },
   tareaItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 12, padding: 14, marginBottom: 6, borderWidth: 1, borderColor: '#E5E2DA', gap: 12 },
   circulo: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: '#CCC9C0', alignItems: 'center', justifyContent: 'center' },
-  circuloHecho: { backgroundColor: '#3B6D11', borderColor: '#3B6D11' },
   check: { color: '#FFFFFF', fontSize: 11, fontWeight: 'bold' },
   tareaTexto: { fontSize: 14, color: '#1A1917', flex: 1 },
   tareaHecha: { textDecorationLine: 'line-through', color: '#A8A59E' },
@@ -229,10 +229,6 @@ const styles = StyleSheet.create({
   recIconWrap: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#C0DD97', alignItems: 'center', justifyContent: 'center' },
   recTexto: { fontSize: 14, color: '#27500A', fontWeight: '500' },
   recHora: { fontSize: 11, color: '#3B6D11', marginTop: 2 },
-  diariasResumen: { marginBottom: 16 },
-  diariasBar: { height: 6, backgroundColor: '#E5E2DA', borderRadius: 3, overflow: 'hidden', marginVertical: 6 },
-  diariasProgreso: { height: 6, backgroundColor: '#3B6D11', borderRadius: 3 },
-  diariasTexto: { fontSize: 12, color: '#6B6860' },
   resumenWrap: { margin: 16, borderRadius: 16, padding: 14, borderWidth: 1 },
   resumenTitulo: { fontSize: 11, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 10 },
   resumenRow: { flexDirection: 'row', gap: 8 },
@@ -241,13 +237,4 @@ const styles = StyleSheet.create({
   resumenLabel: { fontSize: 11, textAlign: 'center', lineHeight: 15 },
   historialCard: { borderRadius: 12, padding: 14, borderWidth: 1, marginBottom: 12 },
   historialTexto: { fontSize: 14, fontWeight: '500' },
-  modalOverlay: { flex: 1, backgroundColor: '#00000055', justifyContent: 'flex-end' },
-  modalWrap: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40 },
-  modalFecha: { fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 16 },
-  modalCard: { borderRadius: 12, padding: 14, borderWidth: 1, marginBottom: 12 },
-  modalLabel: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 },
-  modalNum: { fontSize: 22, fontWeight: 'bold' },
-  modalVacio: { fontSize: 14, marginBottom: 8 },
-  modalTarea: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderBottomWidth: 1 },
-  modalCerrar: { borderRadius: 12, padding: 14, alignItems: 'center', marginTop: 20 },
 });

@@ -4,7 +4,7 @@ import { StyleSheet, Pressable } from 'react-native';
 import { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import * as Haptics from 'expo-haptics';
-import { useTema } from '../contexto-tema';
+import { useTema } from '@/lib/contexto-tema';
 
 function TabButton({ acentoColor, ...props }: BottomTabBarButtonProps & { acentoColor: string }) {
   const isActive = props.accessibilityState?.selected;
